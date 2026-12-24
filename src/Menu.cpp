@@ -195,7 +195,7 @@ namespace Menu
 		keys = ui.AddWindow(Keys);
 		if (keys) keys->blocks = false, keys->open = false;
 		ui.RegisterInpoutEvent(Input);
-		ui.AddSectionItem("NGS Helmet/Settings", Page);
+		ui.AddSectionItem("Helm and Hood/Settings", Page);
 		there = true;
 		logger::info("menu added");
 	}

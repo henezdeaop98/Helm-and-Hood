@@ -1,4 +1,4 @@
-# NGS Helmet
+# Helm and Hood
 
 An SKSE plugin for Skyrim Special Edition. Your character takes their helmet off by hand and hangs it on their belt, or lets their hood down, and puts it back on the same way. There is no ESP and there are no scripts or extra models: hoods are folded from the mesh you are wearing.
 
@@ -26,7 +26,7 @@ cmake -S . -B build -G "Visual Studio 17 2022" -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/sc
 cmake --build build --config Release --target NGSHelmet
 ```
 
-The result is `build/Release/NGSHelmet.dll`. It goes into `Data/SKSE/Plugins` with `dist/SKSE/Plugins/NGSHelmet.json`.
+The files keep the working name, NGSHelmet. The result is `build/Release/NGSHelmet.dll`. It goes into `Data/SKSE/Plugins` with `dist/SKSE/Plugins/NGSHelmet.json`.
 
 ## Licence
 

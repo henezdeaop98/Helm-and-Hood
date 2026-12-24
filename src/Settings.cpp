@@ -42,7 +42,7 @@ void Settings::Load()
 		const auto    j = nlohmann::json::parse(in, nullptr, true, true);
 		auto          s = Get();
 #define READ(x) s.x = j.value(#x, s.x)
-		READ(enabled), READ(debugLog), READ(hoods), READ(swing), READ(holdWith), READ(side), READ(key), READ(holdSeconds), READ(speed), READ(about), READ(hoodSway), READ(high), READ(press);
+		READ(enabled), READ(debugLog), READ(hoods), READ(swing), READ(holdWith), READ(side), READ(key), READ(padButton), READ(holdSeconds), READ(speed), READ(about), READ(hoodSway), READ(high), READ(press);
 #undef READ
 		s.Clamp();
 		Get() = s;
@@ -62,6 +62,7 @@ void Settings::Save()
 	t += std::format("  \"enabled\": {},\n", s.enabled);
 	t += std::format("  \"debugLog\": {},  // Documents/My Games/Skyrim Special Edition/SKSE/NGSHelmet.log\n\n", s.debugLog);
 	t += std::format("  \"key\": {},  // keyboard key, one press, by scan code (39 = ;  35 = H), 0 = none\n", s.key);
+	t += std::format("  \"padButton\": {},  // controller button to hold, easiest to choose in the menu; 0 = none\n", s.padButton);
 	t += std::format("  \"holdWith\": {},  // a game button to hold instead, for a controller: \"readyWeapon\", \"favorites\", \"sneak\", or \"\" for none\n", text(s.holdWith));
 	t += std::format("  \"holdSeconds\": {:.2f},  // shorter presses do what they always do\n", s.holdSeconds);
 	t += std::format("  \"speed\": {:.2f},  // 1 = about three and a half seconds\n\n", s.speed);

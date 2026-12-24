@@ -112,7 +112,7 @@ namespace fx
 			const float in = t;
 			t -= cloth.face;
 			const float h = t - kReach;
-			p.weight = Smooth(in / 0.25f) * (1 - Smooth((h - kLetGo - kDown) / (kHome - kDown))), p.still = 0.35f;
+			p.weight = Smooth(in / 0.25f) * (1 - Smooth((h - kLetGo - kDown) / (kHome - kDown)));
 			p.headPitch = Rad(cloth.nod) * Bump(t, 0.1f, kReach, kReach + 0.30f, kReach + 0.60f) - Rad(5) * Bump(h, 0.35f, 0.75f, 0.80f, 1.25f);
 			p.pitch = Rad(4) * Bump(t, 0.1f, kReach, kReach + 0.3f, kReach + 0.7f);
 			if (cloth.face > 0) p.headPitch -= Rad(6) * Bump(in, 0.2f, kReach, kReach + 0.45f, kReach + cloth.face);  // chin up

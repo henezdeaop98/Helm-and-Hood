@@ -2,6 +2,7 @@
 
 #include "Convert.h"
 #include "Drape.h"
+#include "Hair.h"
 #include "Menu.h"
 #include "PoseHook.h"
 #include "Rig.h"
@@ -214,9 +215,22 @@ namespace Session
 		}
 		bool Unseen() { return RE::PlayerCamera::GetSingleton()->IsInFirstPerson(); }
 
+		// His hair is back before the helmet leaves his head. True: worth another moment, it isn't even on him yet.
+		struct
+		{
+			float since = 0;
+			bool  told = false;
+		} bare;
+		bool Hair(float dt)
+		{
+			const auto s = hair::Show();
+			bare.since += dt;
+			if ((s.hidden || (s.parts && !s.there)) && !std::exchange(bare.told, true)) logger::info("hair: {} parts, {} on him, {} still hidden after {:.2f} s", s.parts, s.there, s.hidden, bare.since);
+			return s.parts && !s.there && bare.since < 0.4f;
+		}
 		void TakeOff()  // the game's side of it: from here it protects nobody
 		{
-			asked = true, stuck = 0;
+			asked = true, stuck = 0, bare = {};
 			const auto f = Search(load->item, true);
 			RE::ActorEquipManager::GetSingleton()->UnequipObject(Player(), load->item.Form(), f.list);
 		}
@@ -293,6 +307,7 @@ namespace Session
 			if (Player()->AsActorState()->IsWeaponDrawn()) Player()->DrawWeaponMagicHands(false);
 		}
 
+		float passed = 1 / 60.0f;  // of the move's own time, since the last pose
 		void Pose_()
 		{
 			const auto shell = load->rig->shell;
@@ -303,6 +318,7 @@ namespace Session
 				const Frames f = b.Seen();
 				m.Hands(t, m.Helmet(t, f, now), f, q);
 			};
+			p.dt = passed;
 			PoseHook::Set(p);
 		}
 
@@ -327,6 +343,8 @@ namespace Session
 						Tell("It won't come off.");
 						return Drop("the game kept it on");
 					}
+				} else if (asked && Hair(dt) && !rush) {
+					clock = std::min(clock, Doff::kReach);
 				} else {
 					clock = rush ? Doff::kEnd : clock + dt * s.speed;
 				}
@@ -363,7 +381,7 @@ namespace Session
 			if (!load->rig) {
 				auto p = lower().Stance(clock);
 				p.aim = [cloth, head = load->hood->head, both = helped, t = clock](const Body& b, fx::Pose& q) { Lower{ *cloth, head, both }.Hands(t, b.Seen(), q); };
-				return PoseHook::Set(p);
+				return p.dt = passed, PoseHook::Set(p);
 			}
 			const Reveal m = reveal();
 			auto         p = m.Stance(clock);
@@ -372,6 +390,7 @@ namespace Session
 				const Frames f = b.Seen();
 				o.Hands(t, o.mask.Helmet(t, f, now), f, q);
 			};
+			p.dt = passed;
 			PoseHook::Set(p);
 		}
 
@@ -403,6 +422,7 @@ namespace Session
 				if (clock >= grab && !hood.On(root)) shown();
 				if (rush) clock = end;
 				if (lower().Bare(clock - Lead()) && !asked) TakeOff();
+				if (asked) Hair(dt);
 				if (clock >= end) {
 					clock = end;
 					if (Rig::Worn(load->item.Form())) {
@@ -523,6 +543,7 @@ namespace Session
 			if (stage == Stage::kIdle) Begin();
 		}
 		if (load) Tend(dt);
+		passed = dt * std::max(1.0f, Settings::Get().speed * 1.15f);
 		if (load && stage != Stage::kIdle) load->soft ? MoveHood(dt) : Move(dt);
 		if (stage == Stage::kIdle) LookAhead(dt);
 		Drape::Tidy();
@@ -584,7 +605,8 @@ namespace Session
 			return ours ? take() : false;
 		}
 		const bool own = s.key && key.first == RE::INPUT_DEVICE::kKeyboard && key.second == s.key;
-		if (own || (!s.holdWith.empty() && Settings::Same(name.c_str(), s.holdWith))) {
+		const bool pad = s.padButton && key.first == RE::INPUT_DEVICE::kGamepad && key.second == s.padButton;
+		if (own || pad || (!s.holdWith.empty() && Settings::Same(name.c_str(), s.holdWith))) {
 			if (a_event.IsDown() && !ours && (load || OnHead()) && CanStart()) {
 				// At a body the same button may mean something else, such as skinning it.
 				const auto* view = RE::CrosshairPickData::GetSingleton();

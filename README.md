@@ -10,6 +10,7 @@ An SKSE plugin for Skyrim Special Edition. Your character takes their helmet off
 | `src/PoseHook.cpp` | Puts the pose on the player's skeleton after the game has animated it, and leaves bones moved by HDT-SMP alone |
 | `src/Body.h`, `src/Helm.h`, `src/Unmask.h`, `src/Lower.h` | The arm solver and the moves themselves |
 | `src/Hood.h`, `src/Drape.cpp` | Folds a hood as cloth and draws it |
+| `src/Hair.h` | Tells hair from cloth, and shows it again once the helmet is off |
 | `src/Sway.h` | The light movement of a lowered hood |
 | `src/Rig.cpp` | The copy of the helmet that hangs on the belt |
 | `src/Menu.cpp` | The settings page, if SKSE Menu Framework is installed |

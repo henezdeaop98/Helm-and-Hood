@@ -1,5 +1,6 @@
 #include "Drape.h"
 
+#include "Hair.h"
 #include "Mesh.h"
 #include "PoseHook.h"
 
@@ -125,6 +126,7 @@ namespace
 			for (const auto skip : { "cloak"sv, "cape"sv, "virtual"sv, "collision"sv, "ground"sv, "hair"sv, "tail"sv, "beard"sv, "brow"sv, "eye"sv, "mouth"sv, "teeth"sv, "ovl"sv }) {
 				if (name.find(skip) != name.npos) return Go::kContinue;
 			}
+			if (hair::Loose(g)) return not_ += " '" + name + "' hair or such;", Go::kContinue;
 			const auto* skin = SkinOf(g);
 			const auto  why = [&](const char* w) { not_ += " '" + name + "' " + w + ";"; return Go::kContinue; };
 			if (!skin && name.find("head") != name.npos) return why("no skin");

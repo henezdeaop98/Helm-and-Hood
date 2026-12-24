@@ -32,7 +32,7 @@ int main(int argc, char** argv)
 	for (auto& p : pts) { unsigned c; std::fread(&c, 4, 1, f), p.resize(c), std::fread(p.data(), 12, c, f); } std::fclose(f);
 	if (const char* e = std::getenv("TRY")) { float a = 0; std::sscanf(e, "%f,%f,%f,%f,%f", &a, &Doff::kElbow.x, &Doff::kElbow.y, &Doff::kElbow.z, &Doff::kPalm); Doff::kAhead = a; }
 	if (const char* e = std::getenv("HIP")) std::sscanf(e, "%f,%f,%f", &Doff::kHipElbow.x, &Doff::kHipElbow.y, &Doff::kHipElbow.z);
-	const Shell shell(pts[0]);
+	Shell shell(pts[0]); if (const char* e = std::getenv("GRIP")) (void)std::sscanf(e, "%f,%f", &shell.gripY, &shell.gripZ);
 	const auto arg = [&](int i, float d) { return argc > i ? static_cast<float>(std::atof(argv[i])) : d; };
 	const float fps = arg(4, 6), about = arg(5, 148), high = arg(6, 3), press = arg(7, 6);
 	for (float a = 80; a <= 160; a += 10) { const Hung h = shell.Hang(pts[1], a, high, press); std::printf("at %3.0f: middle stands off %.1f lean %.0f\n", a, h.stands, h.lean); }

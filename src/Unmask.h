@@ -34,7 +34,7 @@ namespace fx
 		{
 			Pose        p;
 			const float s = right ? 1.0f : -1.0f, front = Doff::Bump(t, kReach, kFront, kFront, kSide), side = Doff::Bump(t, kFront, kSide, kHooked, kEnd);
-			p.weight = Smooth(t / 0.30f) * Smooth((kEnd - t) / 0.40f), p.still = 0.45f;
+			p.weight = Smooth(t / 0.30f) * Smooth((kEnd - t) / 0.40f), p.follow = Doff::Bump(t, kFront, kRound, kHooked, kEnd);
 			p.pitch = Rad(3) * front + Rad(2) * side, p.twist = Rad(15) * side * s, p.roll = Rad(5) * side * s;
 			p.headPitch = Rad(9) * Doff::Bump(t, 0, kReach * 0.9f, kReach, kFront) + Rad(17) * front + Rad(20) * side;
 			p.headYaw = (Rad(8) * front + Rad(28) * side) * s;
@@ -59,7 +59,7 @@ namespace fx
 			const float slid = Smooth((t - kFront + 0.10f) / (kSide - kFront)), over = kCheek + (std::clamp(out - (faces < -1.0f ? faces + 2 * kPi : faces), 0.0f, kPi / 2) - kCheek) * slid;
 			const float up = 1 - Smooth((t - kReach) / (kFront - kReach));
 			V3          pole = Lerp({ 0.75f, -0.55f, -0.75f }, { 0.75f, 0.0f, -0.8f }, up);
-			pole = Lerp(pole, Doff::kHipElbow, Smooth((t - kFront + 0.15f) / (kRound - kFront))), pole.x *= s;
+			pole = Lerp(pole, Doff::kHipElbow, Smooth((t - kFront + 0.15f) / (kRound - kFront))), pole.x *= s, pole = Rot(f.chest.r, pole);
 			const V3 at = a_mask.t + Rot(a_mask.r, Grip(over * s, Doff::kPalm + open + away + 1.5f * std::sin(kPi * slid)));
 			const V3 palm = Rot(a_mask.r, V3{ -std::sin(over * s), -std::cos(over * s), 0 }), S = f.shoulder[right];
 			(right ? p.right : p.left) = at, (right ? p.rightPalm : p.leftPalm) = palm, (right ? p.rightElbow : p.leftElbow) = pole;
@@ -89,7 +89,7 @@ namespace fx
 			a = mask.Stance(kLead);
 			if (s >= 1) return b;
 			const auto mix = [&](float x, float y) { return x + (y - x) * s; };
-			b.weight = mix(a.weight, b.weight), b.still = mix(a.still, b.still), b.pitch = mix(a.pitch, b.pitch), b.twist = mix(a.twist, b.twist), b.roll = mix(a.roll, b.roll);
+			b.weight = mix(a.weight, b.weight), b.follow = mix(a.follow, b.follow), b.pitch = mix(a.pitch, b.pitch), b.twist = mix(a.twist, b.twist), b.roll = mix(a.roll, b.roll);
 			b.headPitch = mix(a.headPitch, b.headPitch), b.headYaw = mix(a.headYaw, b.headYaw);
 			(mask.right ? b.rightArm : b.leftArm) = 1;
 			return b;

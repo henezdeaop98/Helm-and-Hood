@@ -41,8 +41,9 @@ namespace Menu
 		bool                       there = false;
 		Window*                    keys = nullptr;
 		std::atomic<std::uint64_t> drawn = 0;  // when our page was last on the screen
-		std::atomic<bool>          waiting = false;  // for the new key
-		std::atomic<std::uint32_t> pressed = 0;
+		enum Wait { kNothing, kKey, kPadButton };
+		std::atomic<int>           waiting = kNothing;  // for a new key or button; either will do, whichever was asked for
+		std::atomic<std::uint64_t> taken = 0;  // the one just chosen: the menu doesn't get to see it until it's let go
 
 		void Text(const char* a_text)
 		{
@@ -61,19 +62,42 @@ namespace Menu
 			return out;
 		}
 
+		std::string PadName(std::uint32_t a_button)
+		{
+			static constexpr std::pair<std::uint32_t, const char*> kNames[]{ { 0x0001, "D-pad up" }, { 0x0002, "D-pad down" }, { 0x0004, "D-pad left" }, { 0x0008, "D-pad right" }, { 0x0010, "Start" }, { 0x0020, "Back" },
+				{ 0x0040, "Left stick" }, { 0x0080, "Right stick" }, { 0x0100, "LB / L1" }, { 0x0200, "RB / R1" }, { 0x1000, "A / Cross" }, { 0x2000, "B / Circle" }, { 0x4000, "X / Square" }, { 0x8000, "Y / Triangle" }, { 9, "LT / L2" }, { 10, "RT / R2" } };
+			if (!a_button) return "none";
+			for (const auto& [id, name] : kNames) if (id == a_button) return name;
+			return std::format("button {}", a_button);
+		}
+
 		bool __stdcall Input(RE::InputEvent* a_event)
 		{
-			if (!waiting || GetTickCount64() - drawn > 500) return false;
 			const auto* b = a_event ? a_event->AsButtonEvent() : nullptr;
-			if (!b || b->GetDevice() != RE::INPUT_DEVICE::kKeyboard || !b->IsDown() || !b->GetIDCode()) return false;
-			pressed = b->GetIDCode(), waiting = false;
+			if (!b || !b->GetIDCode()) return false;
+			const bool pad = b->GetDevice() == RE::INPUT_DEVICE::kGamepad;
+			if (!pad && b->GetDevice() != RE::INPUT_DEVICE::kKeyboard) return false;
+			const auto which = static_cast<std::uint64_t>(pad ? 2 : 1) << 32 | b->GetIDCode();
+			if (taken == which) {
+				if (!b->IsPressed()) taken = 0;
+				if (!b->IsDown()) return true;
+				taken = 0;  // its release went elsewhere
+			}
+			if (!waiting || GetTickCount64() - drawn > 500 || !b->IsDown()) return false;
+			waiting = kNothing, taken = which;
+			if (!pad && b->GetIDCode() == 1) return true;  // Escape: he'd rather not
+			// Now, not when the page is next drawn: B closes the menu.
+			auto s = Settings::Shown();
+			(pad ? s.padButton : s.key) = b->GetIDCode();
+			Settings::Change(s, true);
+			SKSE::GetTaskInterface()->AddTask([] { Session::Settle(); });
 			return true;
 		}
 
 		void __stdcall Page()
 		{
 			const auto now = GetTickCount64();
-			if (now - drawn.exchange(now) > 500) waiting = false;
+			if (now - drawn.exchange(now) > 500) waiting = kNothing;
 			auto       s = Settings::Shown();
 			bool       changed = false, done = false;  // done: let go, so it's worth saving
 			const auto slider = [&](const char* a_name, float& a_x, const float (&a_in)[2], const char* a_format, const char* a_help) {
@@ -105,25 +129,31 @@ namespace Menu
 			Text(hangs ? ui.CloseMainMenu ? "The menu closes and you move it with the arrow keys." : "Then close this menu, and move it with the arrow keys." : "To place it by eye, hang a helmet on your belt first.");
 
 			ui.igSeparatorText("Button");
-			if (const auto k = pressed.exchange(0)) {
-				if (k != 1) s.key = k, changed = done = true;
-			}
 			Text(std::format("Key: {}", KeyName(s.key)).c_str());
 			ui.igSameLine(0, -1);
-			if (ui.igButton(waiting ? "Press a key...###key" : "Change###key", {})) waiting = !waiting;
+			if (ui.igButton(waiting == kKey ? "Press a key...###key" : "Change###key", {})) waiting = waiting == kKey ? kNothing : kKey;
 			ui.igSameLine(0, -1);
-			if (ui.igButton("No key", {})) s.key = 0, waiting = false, changed = done = true;
+			if (ui.igButton("No key", {})) s.key = 0, waiting = kNothing, changed = done = true;
 			if (const auto* c = RE::ControlMap::GetSingleton(); c && s.key) {
 				if (const auto use = c->GetUserEventName(s.key, RE::INPUT_DEVICE::kKeyboard); !use.empty()) Text(std::format("The game uses this key too, for {}. It won't do that any more while you have something to take off or put on.", use).c_str());
+			}
+			Text(std::format("Controller, hold: {}", PadName(s.padButton)).c_str());
+			ui.igSameLine(0, -1);
+			if (ui.igButton(waiting == kPadButton ? "Press a button...###pad" : "Change###pad", {})) waiting = waiting == kPadButton ? kNothing : kPadButton;
+			ui.igSetItemTooltip("%s", "Choose one you don't already hold for something else, such as blocking or sprinting.");
+			ui.igSameLine(0, -1);
+			if (ui.igButton("No button", {})) s.padButton = 0, waiting = kNothing, changed = done = true;
+			if (const auto* c = RE::ControlMap::GetSingleton(); c && s.padButton) {
+				if (const auto use = c->GetUserEventName(s.padButton, RE::INPUT_DEVICE::kGamepad); !use.empty()) Text(std::format("The game uses this button too, for {}. A short press still does that.", use).c_str());
 			}
 			static constexpr const char* kNames[]{ "None", "Ready weapon", "Favorites", "Sneak" };
 			static constexpr const char* kEvents[]{ "", "readyWeapon", "favorites", "sneak" };
 			int hold = -1;
 			for (int i = 0; i < 4; ++i) if (Settings::Same(kEvents[i], s.holdWith)) hold = i;
-			if (ui.igCombo_Str_arr("Or hold a game button", &hold, kNames, 4, -1) && hold >= 0) s.holdWith = kEvents[hold], changed = done = true;
-			ui.igSetItemTooltip("%s", "For a controller. A short press still does what it always does.");
-			if (!s.holdWith.empty()) slider("Hold for", s.holdSeconds, Settings::kHold, "%.2f seconds", "Shorter presses go to the game.");
-			if (!s.key && s.holdWith.empty()) Text("Without a key or a button there's no way to take a helmet off.");
+			if (ui.igCombo_Str_arr("Or hold the button for", &hold, kNames, 4, -1) && hold >= 0) s.holdWith = kEvents[hold], changed = done = true;
+			ui.igSetItemTooltip("%s", "Works for the keyboard as well. A short press still does what it always does.");
+			if (s.padButton || !s.holdWith.empty()) slider("Hold for", s.holdSeconds, Settings::kHold, "%.2f seconds", "Shorter presses go to the game.");
+			if (!s.key && !s.padButton && s.holdWith.empty()) Text("Without a key or a button there's no way to take a helmet off.");
 
 			ui.igSeparatorText("Movement");
 			slider("Speed", s.speed, Settings::kSpeed, "%.2f", "1 takes about three and a half seconds.");
@@ -135,7 +165,7 @@ namespace Menu
 			check("Detailed log", s.debugLog, "Writes more to NGSHelmet.log, for reporting a problem.");
 			if (ui.igButton("Everything back to default", {})) {
 				const auto was = s;
-				s = d, s.enabled = was.enabled, s.debugLog = was.debugLog, waiting = false, changed = done = true;
+				s = d, s.enabled = was.enabled, s.debugLog = was.debugLog, waiting = kNothing, changed = done = true;
 			}
 
 			if (changed || done) {

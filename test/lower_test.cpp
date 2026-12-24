@@ -4,7 +4,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
-#include "../src/Unmask.h"
+#include "Unmask.h"
 using namespace fx;
 static void Run(const Skeleton& s, std::vector<Xf>& l, float t)
 {
@@ -35,10 +35,11 @@ int main(int , char** argv)
 	std::printf("holds %.0f %.0f %.0f / %.0f %.0f %.0f, length %.2f\n", fold.rest[cloth.hold[0]].x, fold.rest[cloth.hold[0]].y, fold.rest[cloth.hold[0]].z, fold.rest[cloth.hold[1]].x, fold.rest[cloth.hold[1]].y, fold.rest[cloth.hold[1]].z, End);
 	f = std::fopen(argv[3], "wb"); const auto wr = [&](const auto& x) { std::fwrite(&x, sizeof(x), 1, f); };
 	const auto put = [&](const auto& v) { wr(static_cast<unsigned>(v.size())); std::fwrite(v.data(), sizeof(v[0]), v.size(), f); }; put(fold.mesh.half), put(fold.mesh.t), put(fold.weld), put(std::vector<int>(cloth.mouth.begin(), cloth.mouth.end())); wr(int(masked));
+	std::vector<std::vector<Xf>> clip; if (const char* e = std::getenv("CLIP")) if (FILE* g = std::fopen(e, "rb")) { int h[2]; (void)std::fread(h, 4, 2, g); for (int i = 0; i < h[0]; ++i) { std::vector<Xf> x(h[1]); for (auto& b : x) { float v[7]; (void)std::fread(v, 4, 7, g); b = { { v[0], v[1], v[2] }, Norm({ v[3], v[4], v[5], v[6] }) }; } clip.push_back(x); } std::fclose(g); }
 	const float fps = float(std::atof(argv[4])), dt = 1 / 60.0f; const bool back = std::getenv("BACK"), run = std::getenv("RUN"); const float phase = run ? float(std::atof(std::getenv("RUN"))) : 0;
 	float next = 0, real = 0, jump = 0, miss = 0, wrist = 0, sock = 0; std::string who; std::vector<Xf> was; Habit habit; int count = 0;
 	for (float c = back ? End : 0; back ? c > 0 : c < End; c += back ? -dt * 1.1f : dt, real += dt) {
-		auto l = s.rest; if (run) Run(s, l, real + phase); Body b(s, l, &habit); Pose p = masked ? rev.Stance(c) : m.Stance(c); p.aim = [&](const Body& y, Pose& q) { if (masked) rev.Hands(c, rev.mask.Helmet(c, y.Seen(), hung.at), y.Seen(), q); else m.Hands(c, y.Seen(), q); }; b.Apply(p);
+		auto l = s.rest; if (run) Run(s, l, real + phase); if (!clip.empty()) l = clip[size_t((real + phase) * 60) % clip.size()]; Body b(s, l, &habit); Pose p = masked ? rev.Stance(c) : m.Stance(c); p.aim = [&](const Body& y, Pose& q) { if (masked) rev.Hands(c, rev.mask.Helmet(c, y.Seen(), hung.at), y.Seen(), q); else m.Hands(c, y.Seen(), q); }; b.Apply(p);
 		std::vector<Xf> w(n); for (int i = 0; i < n; ++i) w[i] = b.Model(i);
 		for (int a = m.both ? 0 : 1; a < 2; ++a) if (p.weight * (a ? p.rightArm : p.leftArm) > .97f) miss = std::max(miss, b.info[a].miss), wrist = std::max(wrist, b.info[a].wrist), sock = std::max(sock, std::abs(b.info[a].socket));
 		if (!was.empty()) for (const auto* a : { &s.left, &s.right }) for (int i : { a->upper, a->fore, a->hand }) { const Q q = Inv(was[i].r) * w[i].r; const float e = 2 * std::acos(std::min(1.0f, std::abs(q.w))) * 180 / kPi; if (e > jump) jump = e, who = names[i] + " at " + std::to_string(c).substr(0, 4); }

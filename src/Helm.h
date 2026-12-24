@@ -50,16 +50,16 @@ namespace fx
 				lo = { std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z) }, hi = { std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z) };
 			}
 			middle = (lo + hi) * 0.5f;
-			// The cheeks: near the middle, where nothing like a horn sticks out.
+			// The cheeks: near the middle, where nothing like a horn sticks out. In front of horns if need be, never behind them: arms don't go there.
 			float best = 1e9f;
-			for (float y = -4; y <= 4; y += 1) for (float z = -4; z <= 4; z += 1) {
+			for (float y = -2; y <= 7; y += 1) for (float z = -4; z <= 4; z += 1) {
 				float r = 0, l = 0;
 				for (const V3& p : v) {
 					if (std::abs(p.y - y) > 2.5f || std::abs(p.z - z) > 2.5f) continue;
 					r = std::max(r, p.x), l = std::max(l, -p.x);
 				}
 				if (r < 3 || l < 3) continue;
-				if (const float cost = std::max(r, l) + 0.35f * std::hypot(y - 0.5f, z + 1); cost < best) best = cost, right = r, left = l, gripY = y, gripZ = z;
+				if (const float cost = std::max({ 6.5f, r, l }) + 0.35f * std::hypot(y < 0.5f ? 1.5f * (y - 0.5f) : y - 0.5f, z + 1) + (y > 3 ? 1.5f : 0.0f); cost < best) best = cost, right = r, left = l, gripY = y, gripZ = z;
 			}
 			if (best > 1e8f) right = hi.x, left = -lo.x;
 			{  // How far out its surface is all the way round, at the height of the brow, for a hand that slides along it.
@@ -182,7 +182,7 @@ namespace fx
 	// One removal. Putting it on is the same thing backwards.
 	struct Doff
 	{
-		static constexpr float kReach = 0.60f, kUp = 1.10f, kOver = 1.36f, kFront = 1.75f, kRound = 2.20f, kSide = 2.60f, kHooked = 2.90f, kEnd = 3.45f;
+		static constexpr float kReach = 0.75f, kUp = 1.25f, kOver = 1.51f, kFront = 1.90f, kRound = 2.38f, kSide = 2.80f, kHooked = 3.10f, kEnd = 3.70f;
 
 		const Shell& shell;
 		Hung         hung;
@@ -199,12 +199,12 @@ namespace fx
 		{
 			if (t <= kReach) return f.head;
 			if (t >= kHooked) return f.pelvis * a_hung;
-			const float s = right ? 1.0f : -1.0f, big = std::max(0.0f, shell.hi.z - shell.lo.z - 19);
+			const float s = right ? 1.0f : -1.0f, big = std::clamp(shell.hi.z - shell.lo.z - 19, 0.0f, kHigh);  // no higher than he can reach
 			const V3    out = hung.out;
 			const float wide = 18 * Smooth((-out.y - 0.35f) / 0.5f);  // round the hip and what hangs there, on the way to his back
 			const Key   k[]{
 				{ kReach, f.head },
-				{ kUp, f.head * Xf{ { 0, 3, 17 + big }, AxisAngle({ 1, 0, 0 }, Rad(9)) } },
+				{ kUp, f.head * Xf{ { 0, 4, kLift + big }, AxisAngle({ 1, 0, 0 }, Rad(9)) } },
 				{ kOver, f.head * Xf{ { 1.5f * s, 21, 13 + big }, AxisAngle({ 1, 0, 0 }, Rad(-2)) } },
 				{ kFront, f.chest * Xf{ { 3 * s, 28, 100 }, AxisAngle({ 0, 0, 1 }, Rad(-22) * s) * AxisAngle({ 1, 0, 0 }, Rad(-14)) } },
 				{ kRound, Mix(f.chest * Xf{ { 29 * s, 17, 88 }, AxisAngle({ 0, 0, 1 }, Rad(-60) * s) * AxisAngle({ 1, 0, 0 }, Rad(-10)) }, f.pelvis * Xf{ V3{ wide * s, 6, 8 } + out * 12, {} } * a_hung, 0.45f) },
@@ -241,12 +241,13 @@ namespace fx
 		{
 			Pose        p;
 			const float s = right ? 1.0f : -1.0f, front = Bump(t, kReach, kFront, kFront, kSide), side = Bump(t, kFront, kSide, kHooked, kEnd);
-			p.weight = Smooth(t / 0.30f) * Smooth((kEnd - t) / 0.40f), p.still = 0.45f;
-			p.pitch = Rad(7) * Bump(t, 0, kReach, kReach, kUp) + Rad(3) * front + Rad(2) * side;
-			p.twist = Rad(17) * side * s, p.roll = Rad(5) * side * s;
-			p.headPitch = Rad(12) * Bump(t, 0, kReach * 0.9f, kReach, kUp) + Rad(24) * front + Rad(24) * side;
+			p.weight = Smooth(t / 0.45f) * Smooth((kEnd - t) / 0.50f);
+			p.follow = Bump(t, kFront, kRound, kHooked, kEnd);
+			p.pitch = kBow * Bump(t, 0, kReach, kReach, kOver) + Rad(3) * front + Rad(2) * side;
+			p.twist = Rad(20) * side * s, p.roll = Rad(9) * side * s;
+			p.headPitch = kNod * Bump(t, 0, kReach, kReach + 0.1f, kOver + 0.1f) + Rad(24) * front + Rad(24) * side;
 			p.headYaw = (Rad(5) * front + Rad(34) * side) * s;
-			const float reach = Smooth(t / (kReach - 0.05f)), carry = reach * (1 - Smooth((t - kHooked - 0.05f) / (kEnd - kHooked - 0.10f)));
+			const float reach = Smooth(t / 0.50f), carry = reach * (1 - Smooth((t - kHooked - 0.05f) / (kEnd - kHooked - 0.05f)));
 			const float help = both ? reach * (1 - Smooth((t - kFront + 0.02f) / 0.55f)) : 0.0f;
 			p.rightArm = right ? carry : help, p.leftArm = right ? help : carry;
 			return p;
@@ -264,24 +265,43 @@ namespace fx
 			const float slid = Smooth((t - kFront + 0.10f) / (kSide - kFront)), over = kPi / 2 + (std::clamp(out - (faces < -1.0f ? faces + 2 * kPi : faces), 0.0f, kPi / 2) - kPi / 2) * slid;
 			const float up = 1 - Smooth((t - kReach) / (kFront - kReach));  // elbows out while they are high
 			p.rightElbow = Lerp({ 0.75f, -0.55f, -0.75f }, kElbow, up), p.leftElbow = { -p.rightElbow.x, p.rightElbow.y, p.rightElbow.z };
-			// Down at the hip the arm itself points out and down: there the elbow goes back, or its side would be a toss-up.
-			V3& carrying = right ? p.rightElbow : p.leftElbow;
-			carrying = Lerp(carrying, { kHipElbow.x * (right ? 1.0f : -1.0f), kHipElbow.y, kHipElbow.z }, Smooth((t - kFront + 0.15f) / (kRound - kFront)));
-			// The palm lies on the helmet and the fingers go on where the forearm points; that leaves one way for the thumb.
-			const auto  put = [&](bool a_right, float a_about, float a_off, V3& a_point, V3& a_palm, V3& a_fingers) {
-				const V3 at = a_helmet.t + Rot(a_helmet.r, shell.Grip(a_about, kPalm + a_off)), palm = Rot(a_helmet.r, V3{ -std::sin(a_about), -std::cos(a_about), 0 });
-				const V3 S = f.shoulder[a_right], pole = a_right ? p.rightElbow : p.leftElbow, fingers = Unit(at - (S + Unit(Unit(pole) + Unit(at - S) * kAhead) * 19));
-				a_point = at, a_palm = palm, a_fingers = fingers;
+			for (V3* e : { &p.rightElbow, &p.leftElbow }) *e = Rot(f.chest.r, *e);
+			// The hands keep their place and their way round on the helmet. Only the one that carries it goes round, slowly, as its arm
+			// comes down: first the fingers point up along the cheek, in the end down. The other lets go in front of him and stays there.
+			const Xf   there = t > kFront ? Helmet(std::min(t, kFront + 0.12f), f, hung.at) : a_helmet;
+			const auto put = [&](bool a_right, const Xf& a_on, float a_about, float a_off, float a_back, V3& a_point, V3& a_palm, V3& a_fingers) {
+				const V3 forth{ a_right ? -std::cos(a_about) : std::cos(a_about), std::abs(std::sin(a_about)), 0 };  // along the helmet, towards the face
+				a_point = a_on.t + Rot(a_on.r, shell.Grip(a_about, kPalm + a_off)), a_palm = Rot(a_on.r, V3{ -std::sin(a_about), -std::cos(a_about), 0 });
+				a_fingers = Rot(a_on.r, V3{ 0, 0, 1 } * std::cos(a_back) - forth * std::sin(a_back));
 			};
-			const float lift = 2.0f * std::sin(kPi * slid);
-			put(true, right ? over : kPi / 2, open + (right ? away + lift : freed), p.right, p.rightPalm, p.rightFingers), put(false, right ? -kPi / 2 : -over, open + (right ? freed : away + lift), p.left, p.leftPalm, p.leftFingers);
-			p.flat = true;
+			const float lift = 2.0f * std::sin(kPi * slid), hold_ = kBack[0] + (kBack[1] - kBack[0]) * Smooth((t - kReach) / (kFront - kReach));
+			const float down = hold_ + (kBack[2] - kBack[1]) * Smooth((t - kFront + 0.05f) / (kSide - kFront));
+			put(true, right ? a_helmet : there, right ? over : kPi / 2, open + (right ? away + lift : freed), right ? down : hold_, p.right, p.rightPalm, p.rightFingers);
+			put(false, right ? there : a_helmet, right ? -kPi / 2 : -over, open + (right ? freed : away + lift), right ? hold_ : down, p.left, p.leftPalm, p.leftFingers);
+			// First up in front of him, wherever the arms were, and only from there to the helmet.
+			if (const float near = Smooth((t - 0.10f) / (kReach - 0.12f)); near < 1) {
+				for (const bool r : { false, true }) {
+					V3& to = r ? p.right : p.left;
+					to = Lerp(f.chest.t + Rot(f.chest.r, V3{ (r ? 1.0f : -1.0f) * kReady.x, kReady.y, kReady.z }), to, near);
+				}
+			}
+			// Down at the hip the elbow goes back and out as seen along the arm, wherever that points: so the two never fall together.
+			{
+				const V3 along = Unit(Rot(Inv(f.chest.r), (right ? p.right : p.left) - f.shoulder[right])), bend{ kBelt.x * s, kBelt.y, kBelt.z };
+				const V3 to = Rot(f.chest.r, Rot(FromTo({ 0, 0, -1 }, along), bend));
+				V3&      e = right ? p.rightElbow : p.leftElbow;
+				e = Lerp(Unit(e), Unit(to), Smooth((t - kFront + 0.15f) / (kRound - kFront)));
+			}
+			p.flat = p.firm = true;
 			p.on = 0;
 			const float hold = Smooth((t - 0.25f) / (kReach - 0.25f));
 			p.rightFist = 0.06f + 0.20f * hold * (1 - (right ? away : freed) / 6), p.leftFist = 0.06f + 0.20f * hold * (1 - (right ? freed : away) / 6);
 		}
-		static inline float kPalm = 1.8f, kAhead = 0.5f;
-		static inline V3    kHipElbow{ 0.2f, -1.0f, 0.1f };
-		static inline V3    kElbow{ 0.95f, 0.05f, -0.55f };
+		static inline float kPalm = 1.8f, kAhead = 0.5f, kHigh = 16, kLift = 17.5f, kBow = Rad(19), kNod = Rad(25);
+		static inline float kBack[3]{ Rad(52), Rad(-12), Rad(-115) };  // how far the fingers lean from straight up to the back of the helmet: at the head, in front, on the belt
+		static inline V3    kHipElbow{ 0.2f, -1.0f, 0.1f };  // (a mask)
+		static inline V3    kBelt{ -0.49f, -0.51f, 0.35f };
+		static inline V3    kReady{ 13, 22, 98 };
+		static inline V3    kElbow{ 0.15f, 1.0f, -1.0f };
 	};
 }

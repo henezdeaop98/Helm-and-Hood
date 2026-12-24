@@ -30,6 +30,7 @@ namespace fx
 		V3    rightElbow{ 0.75f, -0.45f, -0.75f }, leftElbow{ -0.75f, -0.45f, -0.75f };  // about where the elbows like to be
 		V3    rightPalm, leftPalm, rightFingers, leftFingers;  // for a hand laid flat on something: which way palm and fingers face
 		bool  flat = false;
+		bool  firm = false;  // they hold it: palms and fingers lie exactly as asked, and the arms follow. rightArm and leftArm then count on their own, without weight
 		float rightFist = 1, leftFist = 1;  // 0 = open hand, 1 = closed
 		float headYaw = 0, headPitch = 0;
 		// Carrying: places given on him at rest that go wherever his chest does, and how far they count instead of the two above;
@@ -37,6 +38,8 @@ namespace fx
 		V3    rightOn, leftOn;
 		float on = 0, rightArm = 1, leftArm = 1, still = 0.85f;
 		std::function<void(const Body&, Pose&)> aim;  // asked for the hands once back and head are in place
+		float follow = 0;  // how far the back goes along with the hips, however they lean: 1 while he's busy at his belt
+		float dt = 1 / 60.0f;  // since the last pose: no elbow swings faster than an arm can
 		float knee = 0, depth = 35;  // 0 on his feet (the game's own legs) to 1 down on the right knee; how far the hips are lowered then
 	};
 	// Deep down he sits back on his heel: how far behind his feet's middle the hips are.
@@ -50,6 +53,13 @@ namespace fx
 			Q     hand;
 			float swing = 0;
 			bool  known = false;
+			V3    bend;      // for a hand laid flat: which way the elbow went, and how far the forearm was turned
+			float need = 0;
+			Q     lay[3], seen[3];  // upper arm, forearm and hand, as the chest sees them: laid there, and with the game's own mixed in
+			bool  shown = false;
+			bool  laid = false;
+			Q     apart[8];  // from the game's arm to ours, bone by bone, while the two are mixed
+			bool  mixed = false;
 		} arm[2];
 	};
 
@@ -158,9 +168,15 @@ namespace fx
 			const auto before = local;
 			if (p.knee > 0 && s.legs) Kneel(p);
 
-			// Straighten up, then lean and twist, a third at each vertebra.
+			// Whatever the game plays, looks at or leans to: it only has the legs and the hips. The back and the head start from standing
+			// straight above the hips, turned half as far as they are, leaning a little with them; then lean and twist, a third at each vertebra.
+			if (p.flat || p.aim) {
+				const Q stand = Stand(p.follow);
+				for (int b : s.spine) SetModelRotation(b, stand * Rest(b));
+				for (int b : { s.neck, s.head }) local[b].r = s.rest[b].r;
+			}
 			const Q headWas = Model(s.head).r;
-			for (int b : s.spine) local[b].r = Slerp(local[b].r, s.rest[b].r, p.still);
+			if (!p.aim) for (int b : s.spine) local[b].r = Slerp(local[b].r, s.rest[b].r, p.still);
 			const Q step = AxisAngle({ 0, 0, 1 }, -p.twist / 3) * AxisAngle({ 1, 0, 0 }, -p.pitch / 3) * AxisAngle({ 0, 1, 0 }, p.roll / 3);
 			for (int b : s.spine) SetModelRotation(b, step * Model(b).r);
 			const Q look = AxisAngle({ 0, 0, 1 }, -p.headYaw) * AxisAngle({ 1, 0, 0 }, -p.headPitch);
@@ -179,17 +195,42 @@ namespace fx
 			const auto game = local;
 			const Xf held{ kGrip, s.rest[s.weapon].r };
 			const V3 along = Rot(held.r, { 0, 1, 0 });
-			if (p.flat) {
-				info[1] = Press(s.right, right, p.rightPalm, p.rightFingers, held.t, along, p.rightElbow, 1);
-				info[0] = Press(s.left, left, p.leftPalm, p.leftFingers, { -held.t.x, held.t.y, held.t.z }, { -along.x, along.y, along.z }, p.leftElbow, -1);
+			if (p.firm) {
+				info[1] = Grasp(s.right, right, p.rightPalm, p.rightFingers, held.t, along, p.rightElbow, 1);
+				info[0] = Grasp(s.left, left, p.leftPalm, p.leftFingers, { -held.t.x, held.t.y, held.t.z }, { -along.x, along.y, along.z }, p.leftElbow, -1);
+			} else if (p.flat) {
+				info[1] = Press(s.right, right, p.rightPalm, p.rightFingers, held.t, along, p.rightElbow, 1, p.dt);
+				info[0] = Press(s.left, left, p.leftPalm, p.leftFingers, { -held.t.x, held.t.y, held.t.z }, { -along.x, along.y, along.z }, p.leftElbow, -1, p.dt);
 			} else {
 			info[1] = Hold(s.right, right, blade, held.t, along, p.rightElbow, 1);
 			info[0] = Hold(s.left, left, thumb, { -held.t.x, held.t.y, held.t.z }, { -along.x, along.y, along.z }, p.leftElbow, 0);
 			}
 			local[s.weapon] = Inv(Model(s.parent[s.weapon])) * (Model(s.right.hand) * held);  // there may be helper nodes between
 			Curl(s.right, p.rightFist, 1), Curl(s.left, p.leftFist, -1);
-			for (const auto& [arm, w] : { std::pair{ &s.right, p.rightArm }, std::pair{ &s.left, p.leftArm } }) {
+			for (const auto& [arm, part] : { std::pair{ &s.right, p.rightArm }, std::pair{ &s.left, p.leftArm } }) {
+				const float w = p.flat && !p.firm ? part * p.weight : part;
+				auto* mix = p.flat && habit ? &habit->arm[arm == &s.right] : nullptr;
+				if (mix && (w >= 0.999f || w <= 0.001f)) mix->mixed = false;
 				if (w >= 0.999f) continue;
+				if (mix && w > 0.001f) {
+					// The way from the game's arm to ours stays the same way round, even where the other becomes the shorter one.
+					const int bone[8]{ arm->clavicle, arm->upper, arm->fore, arm->hand, arm->upperTwist[0], arm->upperTwist[1], arm->foreTwist[0], arm->foreTwist[1] };
+					for (int k = 0; k < 8; ++k) {
+						const int i = bone[k];
+						if (i < 0) continue;
+						Q q = Norm(Inv(game[i].r) * local[i].r);
+						const Q& o = mix->apart[k];
+						if (mix->mixed ? q.x * o.x + q.y * o.y + q.z * o.z + q.w * o.w < 0 : q.w < 0) q = { -q.x, -q.y, -q.z, -q.w };
+						mix->apart[k] = q;
+						const V3    v{ q.x, q.y, q.z };
+						const float l = Len(v);
+						local[i].r = l > 1e-5f ? Norm(game[i].r * AxisAngle(v * (1 / l), 2 * std::atan2(l, q.w) * w)) : game[i].r;
+					}
+					mix->mixed = true;
+					for (const auto& f : arm->finger) for (int i : f) if (i >= 0) local[i].r = Slerp(game[i].r, local[i].r, w);
+					if (arm == &s.right) local[s.weapon] = { Lerp(game[s.weapon].t, local[s.weapon].t, w), Slerp(game[s.weapon].r, local[s.weapon].r, w) };
+					continue;
+				}
 				const auto back = [&](int i) { if (i >= 0) local[i].r = Slerp(game[i].r, local[i].r, w); };
 				for (int i : { arm->clavicle, arm->upper, arm->fore, arm->hand, arm->upperTwist[0], arm->upperTwist[1], arm->foreTwist[0], arm->foreTwist[1] }) back(i);
 				for (const auto& f : arm->finger) for (int i : f) back(i);
@@ -197,9 +238,20 @@ namespace fx
 			}
 
 			if (p.weight < 0.999f) {
+				const auto arms = local;
 				for (std::size_t i = 0; i < local.size(); ++i) {
 					local[i] = { Lerp(before[i].t, local[i].t, p.weight), Slerp(before[i].r, local[i].r, p.weight) };
 				}
+				if (p.flat) for (const auto* a : { &s.left, &s.right }) {
+					for (int i : { a->clavicle, a->upper, a->fore, a->hand, a->upperTwist[0], a->upperTwist[1], a->foreTwist[0], a->foreTwist[1] }) if (i >= 0) local[i] = arms[i];
+					for (const auto& f : a->finger) for (int i : f) if (i >= 0) local[i] = arms[i];
+				}
+			}
+			if (!habit || !p.flat || p.firm) return;
+			for (const auto* arm : { &s.left, &s.right }) {
+				auto&   was = habit->arm[arm == &s.right];
+				const Q to[3]{ Model(arm->upper).r, Model(arm->fore).r, Model(arm->hand).r };
+				Slow(*arm, to, was.seen, was.shown, p.dt), was.shown = true;
 			}
 		}
 
@@ -220,6 +272,22 @@ namespace fx
 		} info[2];
 
 	private:
+		Q Rest(int i) const  // in the space of the whole body
+		{
+			Q q = s.rest[i].r;
+			for (int p = s.parent[i]; p >= 0; p = s.parent[p]) q = s.rest[p].r * q;
+			return q;
+		}
+		// How far the hips have turned from standing, for what's above them.
+		Q Stand(float a_follow) const
+		{
+			if (s.pelvis < 0) return {};
+			const Q     d = Norm(Model(s.pelvis).r * Inv(Rest(s.pelvis)));
+			const float yaw = About(d, d.z);
+			const Q     lean = Norm(d * Inv(AxisAngle({ 0, 0, 1 }, yaw)));
+			const V3    v = lean.w < 0 ? V3{ -lean.x, -lean.y, -lean.z } : V3{ lean.x, lean.y, lean.z };
+			return Slerp(AxisAngle(Unit(v, { 1, 0, 0 }), Give(2 * std::atan2(Len(v), std::abs(lean.w)), 0, Rad(14))) * AxisAngle({ 0, 0, 1 }, Give(yaw * 0.5f, 0, Rad(30))), d, a_follow);
+		}
 		// Down on the right knee, the left foot in front. The feet are put where they belong and the legs follow from that,
 		// so it works at any height and whatever else plays.
 		void Kneel(const Pose& p)
@@ -399,8 +467,86 @@ namespace fx
 			return { t.bent * deg, t.turn * deg, socket * deg, Len(Model(a.hand).t + Rot(Model(a.hand).r, a_grip) - a_point), phi * deg };
 		}
 
+		// Exactly so far, and from there on ever less.
+		static float Give(float x, float free, float more)
+		{
+			const float a = std::abs(x), k = a <= free ? a : free + more * std::tanh((a - free) / more);
+			return x < 0 ? -k : k;
+		}
+		// A hand that holds something lies on it as it is told, and stays so; elbow, forearm and wrist follow from that.
+		Info Grasp(const Skeleton::Arm& a, const V3& a_point, const V3& a_palm, const V3& a_fingers, const V3& a_grip, const V3& a_along, const V3& a_pole, float a_side)
+		{
+			local[a.clavicle].r = s.rest[a.clavicle].r;
+			const float la = Len(local[a.fore].t), lb = Len(local[a.hand].t), reach = la + lb;
+			{
+				const V3    C = Model(a.clavicle).t, S = Model(a.upper).t, to = a_point - S, arm = S - C;
+				const float far_ = Smooth((Len(to) / (reach + 6) - 0.55f) / 0.45f), up = std::clamp(Unit(to).z + 0.35f, 0.0f, 1.2f) * Smooth((Len(to) / reach - 0.35f) / 0.30f);  // not into a hand that's close already
+				SetModelRotation(a.clavicle, FromTo(arm, arm + Unit(to) * (Len(arm) * 0.34f * far_) + V3{ 0, 0, Len(arm) * 0.30f * up }) * Model(a.clavicle).r);
+			}
+			const V3 S = Model(a.upper).t, palm = Unit(a_palm), fingers = Unit(a_fingers - palm * Dot(a_fingers, palm));
+			const V3 side0 = Unit(Cross(a_along, { 0, 0, 1 }));
+			const V3 thumb = Unit(Cross(fingers, palm)) * a_side, side = Unit(Cross(thumb, fingers));
+			const Q  want = ToQ({ side, Cross(fingers, side), fingers }) * Inv(ToQ({ side0, Cross(V3{ 0, 0, 1 }, side0), { 0, 0, 1 } }));
+			auto*    was = habit ? &habit->arm[a_side > 0] : nullptr;
+			Q        hand = want, fore;
+			V3       E, x;
+			float    turn = 0, bent = 0, need = 0;
+			for (int pass = 0; pass < 8; ++pass) {
+				const V3    W = a_point - Rot(hand, a_grip), n = Unit(W - S), bend = Unit(a_pole - n * Dot(a_pole, n), { 0, 0, -1 });
+				const float d = std::clamp(Len(W - S), 0.24f * reach, 0.985f * reach), c = std::clamp((la * la + d * d - lb * lb) / (2 * la * d), -1.0f, 1.0f);
+				E = S + n * (la * c) + bend * (la * std::sqrt(1 - c * c)), x = Unit(Cross(n, bend));
+				const V3 f = Unit(S + n * d - E);
+				fore = ToQ({ x, Cross(f, x), f });
+				// The forearm turns, then the wrist bends; what neither can do stays undone.
+				const Q calm = fore * s.rest[a.hand].r, rel = Norm(want * Inv(calm));
+				need = About(rel, Dot({ rel.x, rel.y, rel.z }, f));
+				if (was && was->laid) {
+					const float on = need + 2 * kPi * std::round((was->need - need) / (2 * kPi));
+					if (std::abs(on) < Rad(230)) need = on;
+				}
+				const Q  bend_ = Norm(rel * Inv(AxisAngle(f, need)));
+				const V3 v = bend_.w < 0 ? V3{ -bend_.x, -bend_.y, -bend_.z } : V3{ bend_.x, bend_.y, bend_.z };
+				bent = Give(2 * std::atan2(Len(v), std::abs(bend_.w)), kWrist, Rad(20)), turn = Give(need, kTurn, Rad(25));
+				const Q to = Norm(AxisAngle(Unit(v, x), bent) * AxisAngle(f, turn) * calm);
+				hand = pass < 2 ? to : Slerp(hand, to, 0.6f);
+			}
+			const V3 z = Unit(E - S);
+			SetModelRotation(a.upper, ToQ({ x, Cross(z, x), z }));
+			SetModelRotation(a.fore, fore);
+			SetModelRotation(a.hand, hand);
+			if (was) was->need = need, was->laid = true;
+			const Q     turned = Inv(s.rest[a.upper].r) * local[a.upper].r;
+			const float socket = About(turned, turned.z);
+			const auto  twist = [&](int i, const V3& axis, float by) {
+				if (i >= 0) local[i].r = Norm(AxisAngle(axis, by) * s.rest[i].r);
+			};
+			twist(a.upperTwist[0], { 0, 0, 1 }, socket * -0.70f), twist(a.upperTwist[1], { 1, 0, 0 }, socket * 0.45f);
+			twist(a.foreTwist[0], { 0, 0, 1 }, turn * 0.40f), twist(a.foreTwist[1], { 0, 0, 1 }, turn * 0.75f);
+			const float deg = 180 / kPi;
+			return { bent * deg, need * deg, socket * deg, Len(Model(a.hand).t + Rot(Model(a.hand).r, a_grip) - a_point), 0 };
+		}
+
+		// Whatever is asked of it, no part of an arm turns faster than an arm can. Asked for the impossible, a hand
+		// comes off its place for a moment; it never flips over.
+		void Slow(const Skeleton::Arm& a, const Q (&a_to)[3], Q (&a_was)[3], bool a_known, float a_dt)
+		{
+			const Q     chest = Model(s.spine[2]).r;
+			const int   part[3]{ a.upper, a.fore, a.hand };
+			const float most = kFast * std::clamp(a_dt, 0.002f, 0.1f);
+			for (int k = 0; k < 3; ++k) {
+				Q now = Norm(Inv(chest) * a_to[k]);
+				if (a_known) {
+					const Q&    from = a_was[k];
+					const float by = 2 * std::acos(std::min(1.0f, std::abs(from.x * now.x + from.y * now.y + from.z * now.z + from.w * now.w)));
+					if (by > most) now = Norm(Slerp(from, now, most / by));
+				}
+				a_was[k] = now;
+				SetModelRotation(part[k], chest * now);
+			}
+		}
+
 		// A palm flat on something. Everything follows directly from where it is, so a small change never makes a big one.
-		Info Press(const Skeleton::Arm& a, const V3& a_point, const V3& a_palm, const V3& a_fingers, const V3& a_grip, const V3& a_along, const V3& a_pole, float a_side)
+		Info Press(const Skeleton::Arm& a, const V3& a_point, const V3& a_palm, const V3& a_fingers, const V3& a_grip, const V3& a_along, const V3& a_pole, float a_side, float a_dt)
 		{
 			local[a.clavicle].r = s.rest[a.clavicle].r;
 			const float la = Len(local[a.fore].t), lb = Len(local[a.hand].t), reach = la + lb;
@@ -416,9 +562,20 @@ namespace fx
 			const auto flat = [&](const V3& v) { return v - palm * Dot(v, palm); };
 			Q     hand, fore;
 			V3    E, x, W = a_point - Unit(a_fingers) * a_grip.z;
-			float turn = 0, bent = 0;
+			float turn = 0, bent = 0, turned_ = 0;
+			auto*       was = habit ? &habit->arm[a_side > 0] : nullptr;
+			const bool  known = was && was->laid;
+			const float swing = kSwing * std::clamp(a_dt, 0.002f, 0.1f);
+			V3          way;
 			for (int pass = 0; pass < 14; ++pass) {
-				const V3    n = Unit(W - S), bend = Unit(a_pole - n * Dot(a_pole, n), { 0, 0, -1 });
+				const V3    n = Unit(W - S), like = Unit(a_pole - n * Dot(a_pole, n), { 0, 0, -1 });
+				V3          bend = like;
+				if (known) {  // round from where it was, no faster than an elbow goes
+					const V3    from = Unit(was->bend - n * Dot(was->bend, n), like);
+					const float by = std::atan2(Dot(n, Cross(from, like)), Dot(from, like));
+					bend = Rot(AxisAngle(n, std::clamp(by, -swing, swing)), from);
+				}
+				way = bend;
 				const float d = std::clamp(Len(W - S), 0.24f * reach, 0.985f * reach), c = std::clamp((la * la + d * d - lb * lb) / (2 * la * d), -1.0f, 1.0f);
 				E = S + n * (la * c) + bend * (la * std::sqrt(1 - c * c)), x = Unit(Cross(n, bend));
 				const V3 f = Unit(S + n * d - E);
@@ -430,8 +587,13 @@ namespace fx
 				const V3    side = Unit(Cross(thumb, fingers));
 				hand = ToQ({ side, Cross(fingers, side), fingers }) * own;
 				// What the forearm would have to turn for that; more than it can stays undone.
-				const Q     swing = FromTo(f, fingers), calm = swing * fore * handRest, rel = Norm(hand * Inv(calm));
-				const float need = About(rel, Dot({ rel.x, rel.y, rel.z }, fingers));
+				const Q     on_ = FromTo(f, fingers), calm = on_ * fore * handRest, rel = Norm(hand * Inv(calm));
+				float       need = About(rel, Dot({ rel.x, rel.y, rel.z }, fingers));
+				if (known) {  // past the back of the hand it's the same way round as before, not the other
+					const float on = need + 2 * kPi * std::round((was->need - need) / (2 * kPi));
+					if (std::abs(on) < Rad(230)) need = on;
+				}
+				turned_ = need;
 				turn = Rad(100) * std::tanh(need / Rad(100)), bent = most;
 				hand = Norm(AxisAngle(fingers, turn) * calm);
 				const V3 to = a_point - Rot(hand, a_grip);
@@ -441,6 +603,11 @@ namespace fx
 			SetModelRotation(a.upper, ToQ({ x, Cross(z, x), z }));
 			SetModelRotation(a.fore, fore);
 			SetModelRotation(a.hand, hand);
+			if (was) {
+				const Q to[3]{ Model(a.upper).r, fore, hand };
+				Slow(a, to, was->lay, known, a_dt);
+				was->bend = way, was->need = turned_, was->laid = true;
+			}
 			const Q     turned = Inv(s.rest[a.upper].r) * local[a.upper].r;
 			const float socket = About(turned, turned.z);
 			const auto  twist = [&](int i, const V3& axis, float by) {
@@ -470,6 +637,9 @@ namespace fx
 				}
 			}
 		}
+
+		static inline float kWrist = Rad(58), kTurn = Rad(85);
+		static inline float kSwing = Rad(700), kFast = Rad(1000);  // a second
 
 		const Skeleton&  s;
 		std::vector<Xf>& local;

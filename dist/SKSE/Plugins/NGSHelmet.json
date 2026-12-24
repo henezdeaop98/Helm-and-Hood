@@ -4,6 +4,7 @@
   "debugLog": false,  // Documents/My Games/Skyrim Special Edition/SKSE/NGSHelmet.log
 
   "key": 39,  // keyboard key, one press, by scan code (39 = ;  35 = H), 0 = none
+  "padButton": 0,  // controller button to hold, easiest to choose in the menu; 0 = none
   "holdWith": "",  // a game button to hold instead, for a controller: "readyWeapon", "favorites", "sneak", or "" for none
   "holdSeconds": 0.40,  // shorter presses do what they always do
   "speed": 1.00,  // 1 = about three and a half seconds

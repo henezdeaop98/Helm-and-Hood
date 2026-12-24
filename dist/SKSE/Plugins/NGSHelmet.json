@@ -1,0 +1,19 @@
+{
+  // The game's own menu for this is in the SKSE Menu Framework. This file is read again each time you take a helmet or hood off or put it on.
+  "enabled": true,
+  "debugLog": false,  // Documents/My Games/Skyrim Special Edition/SKSE/NGSHelmet.log
+
+  "key": 39,  // keyboard key, one press, by scan code (39 = ;  35 = H), 0 = none
+  "holdWith": "",  // a game button to hold instead, for a controller: "readyWeapon", "favorites", "sneak", or "" for none
+  "holdSeconds": 0.40,  // shorter presses do what they always do
+  "speed": 1.00,  // 1 = about three and a half seconds
+
+  "side": "right",  // which hip: "right" or "left"
+  "about": 148.0,  // where on that side: 90 = right at the side, 180 = middle of the back
+  "high": 3.00,  // its middle above the hips
+  "press": 6.00,  // how deep its back is pressed into you; less if it sinks in, more if it floats
+  "swing": true,  // it sways a little as you move
+
+  "hoods": true,  // hoods are let down, masks under them go to the belt
+  "hoodSway": 1.00  // how much a lowered hood moves with you: 0 = not at all, 2 = twice as much
+}

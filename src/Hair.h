@@ -37,6 +37,45 @@ namespace hair
 		return look != F::kFaceGen && !(head && head->formEditorID == g->name);
 	}
 
+	// A wig is worn like a helmet, but it's hair.
+	inline bool Wig(RE::TESObjectARMO* a_worn)
+	{
+		const auto says = [](const char* a_text) {
+			std::string s(a_text ? a_text : "");
+			std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			const auto has = [&](std::string_view w, auto a_not) {
+				for (auto k = s.find(w); k != s.npos; k = s.find(w, k + 1))
+					if (!k || !a_not(s[k - 1])) return true;
+				return false;
+			};
+			return has("wig", [](char c) { return c >= 'a' && c <= 'z'; }) || has("hair", [](char c) { return c == 'c'; });  // no twigs, no chairs
+		};
+		if (says(a_worn->GetName())) return true;
+		for (const auto* addon : a_worn->armorAddons) {
+			if (addon && (says(addon->bipedModels[0].GetModel()) || says(addon->bipedModels[1].GetModel()))) return true;
+		}
+		const auto meshes = WornMeshes(a_worn);
+		return !meshes.empty() && std::ranges::all_of(meshes, [](auto* g) { return Look(g) == RE::BSShaderMaterial::Feature::kHairTint; });
+	}
+
+	// Is his hair to be seen while he wears something on his head? Then somebody has fitted it to that.
+	inline bool Out()
+	{
+		auto* face = Face();
+		auto* top = Part(Type::kHair);
+		auto* o = face && top ? face->GetObjectByName(top->formEditorID) : nullptr;
+		if (!o || o->GetAppCulled()) return false;
+		auto* g = o->AsGeometry();
+		auto* skin = g ? netimmerse_cast<RE::BSDismemberSkinInstance*>(g->GetGeometryRuntimeData().skinInstance.get()) : nullptr;
+		if (!skin) return true;
+		auto& d = skin->GetRuntimeData();
+		for (int k = 0; d.partitions && k < d.numPartitions; ++k) {
+			const auto slot = d.partitions[k].slot >= 130 && d.partitions[k].slot < 160 ? d.partitions[k].slot - 100 : d.partitions[k].slot;
+			if (!d.partitions[k].visible && (slot == 30 || slot == 31 || slot == 41)) return false;
+		}
+		return true;
+	}
+
 	struct Seen
 	{
 		int parts = 0, there = 0, hidden = 0;  // hidden: they were, until now

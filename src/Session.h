@@ -19,5 +19,6 @@ namespace Session
 		std::uint32_t     id;
 		RE::BSFixedString name;
 	};
+	bool Off();                                         // something is off his head, or on its way
 	std::optional<Tap> TakeTap();
 }

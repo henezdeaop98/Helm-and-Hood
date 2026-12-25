@@ -2,6 +2,7 @@
 #include "PoseHook.h"
 #include "Session.h"
 #include "Settings.h"
+#include "Watch.h"
 
 SKSEPluginInfo(
 	.Version = REL::Version{ PLUGIN_VERSION_MAJOR, PLUGIN_VERSION_MINOR, PLUGIN_VERSION_PATCH, 0 },
@@ -29,6 +30,7 @@ namespace
 	{
 		static void Thunk(RE::BSTEventSource<RE::InputEvent*>* a_source, RE::InputEvent* const* a_events)
 		{
+			Watch::Beat(ready && Session::Off());  // comes by every frame, in menus too
 			if (!a_events || !*a_events || !Playing()) {
 				func(a_source, a_events);
 				return;
@@ -103,6 +105,7 @@ namespace
 		case SKSE::MessagingInterface::kDataLoaded:
 			ready = true;
 			Menu::Register();
+			Watch::Start();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
 		case SKSE::MessagingInterface::kNewGame:
@@ -132,6 +135,6 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	const auto* saves = SKSE::GetSerializationInterface();
 	saves->SetUniqueID('NGSh');
 	saves->SetSaveCallback(Session::Save), saves->SetLoadCallback(Session::Restore), saves->SetRevertCallback(Session::Revert);
-	logger::info("{} {} loaded", SKSE::GetPluginName(), SKSE::GetPluginVersion().string());
+	logger::info("{} {} loaded, game {}{}", SKSE::GetPluginName(), SKSE::GetPluginVersion().string(), REL::Module::get().version().string(), Watch::Wine() ? ", on Wine or Proton" : "");
 	return true;
 }

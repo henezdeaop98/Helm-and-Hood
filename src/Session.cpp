@@ -73,15 +73,20 @@ namespace Session
 			using Slot = RE::BGSBipedObjectForm::BipedObjectSlot;
 			if (!a_armour || !a_armour->GetPlayable() || a_armour->HasPartOf(Slot::kBody)) return Kind::kNone;
 			const bool soft = a_armour->IsClothing() && !a_armour->HasKeywordString("ArmorHelmet");
+			if (!Drape::Folds(a_armour) && hair::Wig(a_armour)) return Kind::kNone;  // that stays on
 			return Drape::Folds(a_armour) ? Settings::Get().hoods ? Kind::kHood : Kind::kLeft : soft ? Kind::kCloth : Kind::kFine;
 		}
 		RE::TESObjectARMO* OnHead()
 		{
 			using Slot = RE::BGSBipedObjectForm::BipedObjectSlot;
+			RE::TESObjectARMO* cloth = nullptr;  // only if there's nothing better: it may be worn along with a helmet
 			for (const auto slot : { Slot::kHair, Slot::kHead, Slot::kLongHair }) {
-				if (auto* a = Player()->GetWornArmor(slot); a && Judge(a) != Kind::kNone) return a;
+				auto*      a = Player()->GetWornArmor(slot);
+				const auto kind = Judge(a);
+				if (kind != Kind::kNone && kind != Kind::kCloth) return a;
+				if (kind == Kind::kCloth && !cloth) cloth = a;
 			}
-			return nullptr;
+			return cloth;
 		}
 
 		// ---- what hangs on the belt, or is on its way ----
@@ -91,6 +96,7 @@ namespace Session
 			std::unique_ptr<Rig> rig;
 			std::unique_ptr<Drape> hood;  // or this, if it's a hood: let down instead of hung up. Both, if there's a mask under it
 			bool                 soft = false;
+			bool                 fitted = false;  // his hair shows under it, fitted by another mod or left alone
 			Hung                 hung;
 			Xf                   now;  // as it hangs this moment, swinging
 			Swing                swing;
@@ -196,7 +202,7 @@ namespace Session
 		void Drop(const char* a_why)
 		{
 			if (load) logger::info("{}: {}", load->soft ? "no hood down" : "off the belt", a_why);
-			if (load && load->soft) Drape::Hide(load->item.Form(), false);
+			if (load) Drape::Hide(load->item.Form(), false);
 			load.reset(), stage = Stage::kIdle, clock = 0;
 			PoseHook::Set({});
 		}
@@ -280,7 +286,7 @@ namespace Session
 				Load next;
 				next.item.armour = worn->GetFormID();
 				next.item.Read(Search(next.item, true).list);
-				next.soft = kind == Kind::kHood;
+				next.soft = kind == Kind::kHood, next.fitted = hair::Out();
 				const bool known = next.soft && ahead.hood && !ahead.hood->Failed() && ahead.armour == next.item.armour && ahead.over == Cuirass();
 				if (known) next.hood = std::move(ahead.hood);
 				else if (next.soft) next.hood = Drape::FromWorn(worn);
@@ -293,7 +299,7 @@ namespace Session
 				if (load->soft && known) load->over = Cuirass();
 				else if (load->soft) load->hood->Fit(worn), load->over = Cuirass();
 				if (load->rig) Fit();
-				if (Log()) logger::info("--- taking off {} ({:08X}), tempered {:.2f}{}", worn->GetName(), load->item.armour, load->item.health, load->soft ? load->rig ? ", a mask and a hood" : ", a hood" : "");
+				if (Log()) logger::info("--- taking off {} ({:08X}), tempered {:.2f}, hair {}{}", worn->GetName(), load->item.armour, load->item.health, load->fitted ? "out" : "hidden", load->soft ? load->rig ? ", a mask and a hood" : ", a hood" : "");
 			} else {
 				if (load->soft ? !load->hood || !load->hood->Ready() : !load->rig) return;
 				if (Log()) logger::info("--- putting on {:08X}", load->item.armour);
@@ -332,31 +338,36 @@ namespace Session
 			}
 			// Nobody is watching, or he was knocked over: straight to the end.
 			const bool broken = Broken(), rush = broken || Unseen();
-			if (broken && !asked && stage == Stage::kOff) return Drop("interrupted before he had it off");
-			if (rush) clock = stage == Stage::kOff ? std::max(clock, Doff::kReach) : std::min(clock, Doff::kReach);
+			// To the game he wears it until it's up off his hair, so that this doesn't come out through it. Hair that was hidden under
+			// it comes a little sooner: nobody is to see him bald.
+			const float clear = load->fitted ? 1.05f : 0.92f;
+			if (broken && !asked && stage == Stage::kOff && !load->rig->On(root)) return Drop("interrupted before he had it off");
+			if (rush) clock = stage == Stage::kOff ? std::max(clock, clear) : std::min(clock, Doff::kReach);
 			if (stage == Stage::kOff) {
-				if (clock >= Doff::kReach && !asked) load->rig->Attach(root), TakeOff();  // ours lies exactly over the worn one until that's gone
+				if (clock >= Doff::kReach && !asked && !load->rig->On(root)) load->rig->Attach(root);  // instead of the worn one, which Frame hides
+				if (clock >= clear && !asked) TakeOff();
 				if (asked && Rig::Worn(load->item.Form())) {
-					clock = std::min(clock, Doff::kReach);
+					clock = std::min(clock, clear);
 					if ((stuck += dt) > 1.5f) {
 						load->rig->Detach();
 						Tell("It won't come off.");
 						return Drop("the game kept it on");
 					}
 				} else if (asked && Hair(dt) && !rush) {
-					clock = std::min(clock, Doff::kReach);
+					clock = std::min(clock, clear);
 				} else {
 					clock = rush ? Doff::kEnd : clock + dt * s.speed;
 				}
 				if (clock >= Doff::kEnd && asked) {
 					stage = Stage::kIdle;
+					Drape::Hide(nullptr, false);
 					PoseHook::Set({});
 					if (Log()) logger::info("on the belt");
 					return;
 				}
 			} else {
 				const bool up = clock <= Doff::kReach;
-				if (up && !asked) PutOn();
+				if (clock <= clear && !asked) PutOn();  // hidden until ours is down on his head
 				if (up && !Rig::Worn(load->item.Form())) {
 					clock = Doff::kReach;
 					if ((stuck += dt) > 1.5f) {
@@ -367,7 +378,7 @@ namespace Session
 						return;
 					}
 				} else {
-					if (up) load->rig->Detach();
+					if (up && load->rig->On(root)) load->rig->Detach(), Drape::Hide(load->item.Form(), false);
 					clock = rush ? 0 : clock - dt * s.speed * 1.15f;
 				}
 				if (clock <= 0) return Drop("he wears it");
@@ -432,6 +443,7 @@ namespace Session
 						}
 					} else {
 						stage = Stage::kIdle;
+						Drape::Hide(nullptr, false);
 						PoseHook::Set({});
 						if (Log()) logger::info("the hood is down");
 						return;
@@ -556,14 +568,17 @@ namespace Session
 		const float dt = std::exchange(owed, 0.0f);
 		if (load && load->soft && load->hood && load->hood->On(Player()->Get3D(false))) {
 			if (stage != Stage::kIdle) Drape::Hide(load->item.Form(), true);  // the game may have put it there only just now
-			load->hood->Place(stage == Stage::kIdle ? 99.0f : Lower::Hood(clock - Lead()), dt);
+			// While a menu holds the game still nothing moves, so there's nothing to do either.
+			if (dt > 0 || !load->hood->Lies()) load->hood->Place(stage == Stage::kIdle ? 99.0f : Lower::Hood(clock - Lead()), dt);
 		}
 		if (!load || !load->rig || !load->hung.ok) return;
 		Frames          f;
 		RE::NiTransform root;
 		float           head = 1;
 		auto*           body = Player()->Get3D(false);
-		if (!load->rig->On(body) || !PoseHook::Where(f, root, head)) return;
+		if (!load->rig->On(body)) return;
+		if (stage != Stage::kIdle && !load->soft) Drape::Hide(load->item.Form(), true);
+		if (!PoseHook::Where(f, root, head)) return;
 		const bool moving = stage != Stage::kIdle;
 		const auto at = !moving ? f.pelvis * load->now : load->soft ? Unmask{ *load->rig->shell, load->hung, Settings::Get().side != "left" }.Helmet(clock, f, load->now) : move().Helmet(clock, f, load->now);
 		load->rig->Place(root * ToNi(at, head));
@@ -624,9 +639,10 @@ namespace Session
 		}
 		return ours ? take() : false;
 	}
+	bool Off() { return load.has_value(); }
 	std::optional<Tap> TakeTap() { return std::exchange(press.give, std::nullopt); }
 
-	void Clear() { Chosen(false); if (load && load->soft && stage != Stage::kIdle) Drape::Hide(load->item.Form(), false); load.reset(), ahead = {}, stage = Stage::kIdle, press = {}, swallowed.clear(), PoseHook::Set({}); }
+	void Clear() { Chosen(false); if (load) Drape::Hide(load->item.Form(), false); load.reset(), ahead = {}, stage = Stage::kIdle, press = {}, swallowed.clear(), PoseHook::Set({}); }
 
 	namespace
 	{

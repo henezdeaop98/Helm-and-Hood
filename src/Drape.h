@@ -19,6 +19,7 @@ public:
 
 	void Attach(RE::NiNode* a_root);
 	void Detach();
+	bool Lies() const { return lies; }  // put in its place since it came onto this body
 	bool On(const RE::NiAVObject* a_root) const { return node && a_root && node->parent == a_root; }
 	void Place(float a_hood, float dt);  // as it lies at that moment of the fold, on him as he stands now; dt: since the last time
 
@@ -67,6 +68,7 @@ private:
 	RE::NiPointer<RE::NiNode>     node;
 	std::vector<Part>             parts;
 	bool                          made = false;
+	bool                          lies = false;
 	std::vector<RE::NiPointer<RE::NiObject>> kept;  // what source belongs to
 	std::vector<Bone>             bones;
 	int                           back = -1;  // among the bones: the shoulders

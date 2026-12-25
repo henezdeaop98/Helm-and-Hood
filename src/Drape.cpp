@@ -3,6 +3,7 @@
 #include "Hair.h"
 #include "Mesh.h"
 #include "PoseHook.h"
+#include "Watch.h"
 
 using namespace fx;
 using namespace mesh;
@@ -241,15 +242,18 @@ struct Drape::Layer
 		mine->numPartitions = 1, mine->vertexCount = static_cast<std::uint32_t>(n);
 		return true;
 	}
-	void Send()  // the game shares one graphics context between threads and guards it with the renderer's lock
+	// The game shares one graphics context between threads and guards it with the renderer's lock. If somebody else has it we never
+	// wait: whoever it is may be waiting for us, and then the game would stand still for good. The next frame will do.
+	bool Send()
 	{
 		auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
-		if (!renderer || !vb) return;
-		renderer->Lock();
+		if (!renderer || !vb) return true;
+		if (!Watch::TryLock(renderer)) return false;
 		REX::W32::ID3D11DeviceContext* context = nullptr;
 		RE::BSGraphics::Renderer::GetDevice()->GetImmediateContext(&context);
 		if (context) context->UpdateSubresource(vb, 0, nullptr, bytes.data(), 0, 0), context->Release();
 		renderer->Unlock();
+		return true;
 	}
 	void Drop()  // gives the copy its own memory back before the game frees it
 	{
@@ -290,9 +294,40 @@ bool Drape::Folds(RE::TESObjectARMO* a_hood)
 
 void Drape::Hide(const RE::TESForm* a_hood, bool a_hide)
 {
-	for (auto* g : WornMeshes(a_hood)) {
-		if (g->GetAppCulled() != a_hide) g->SetAppCulled(a_hide);
+	// The mesh itself isn't marked as hidden, it goes under a node that is. Mods that fit his hair to what he wears, such as Dynamic
+	// Helmet Hair, take a hidden mesh for one that's off, and let his hair out while ours is still on his head.
+	static auto& covers = *new std::vector<RE::NiPointer<RE::NiNode>>();
+	const auto&  biped = RE::PlayerCharacter::GetSingleton()->GetBiped(false);
+	const auto   worn = [&](const RE::NiAVObject* o) { return biped && std::ranges::any_of(biped->objects, [&](const auto& b) { return b.partClone.get() == o; }); };
+	if (a_hide) {
+		if (!biped || !a_hood) return;
+		for (const auto& b : biped->objects) {
+			const RE::NiPointer<RE::NiAVObject> mesh = b.partClone;
+			if (b.item != a_hood || !mesh || !mesh->parent || mesh->parent->name == "NGSHidden") continue;
+			const RE::NiPointer<RE::NiNode> home(mesh->parent), cover(RE::NiNode::Create(1));
+			if (!cover) continue;
+			cover->name = "NGSHidden", cover->world = home->world;
+			cover->SetAppCulled(true);
+			home->DetachChild(mesh.get());
+			cover->AttachChild(mesh.get(), true);
+			home->AttachChild(cover.get(), true);
+			covers.push_back(cover);
+		}
+		return;
 	}
+	for (const auto& cover : covers) {
+		const RE::NiPointer<RE::NiNode>            home(cover->parent);
+		std::vector<RE::NiPointer<RE::NiAVObject>> kept;
+		for (const auto& child : cover->GetChildren()) {
+			if (child) kept.push_back(child);
+		}
+		for (const auto& mesh : kept) {
+			cover->DetachChild(mesh.get());
+			if (home && worn(mesh.get())) home->AttachChild(mesh.get(), true);
+		}
+		if (home) home->DetachChild(cover.get());
+	}
+	covers.clear();
 }
 
 std::unique_ptr<Drape> Drape::From(std::vector<RE::BSGeometry*> a_meshes, std::unique_ptr<Drape> a_new, bool a_copy)
@@ -580,6 +615,7 @@ void Drape::Attach(RE::NiNode* a_root)
 		if (auto& shader = part.geometry->GetGeometryRuntimeData().shaderProperty) shader->fadeNode = a_root->AsFadeNode();
 	}
 	a_root->AttachChild(node.get(), true);
+	lies = false;
 }
 
 void Drape::Detach()
@@ -623,6 +659,7 @@ void Drape::Place(float a_hood, float dt)
 	}
 	std::vector<std::array<V3, 3>> f;
 	Frames(at, f);
+	bool sent = true;
 	for (auto& part : parts) {
 		auto& l = *part.layer;
 		for (std::size_t q = 0; q < part.mine.size(); ++q) {
@@ -639,12 +676,13 @@ void Drape::Place(float a_hood, float dt)
 				At<float>(p, 12) = b.x, p[l.layout.normal + 3] = ToByte(b.y), p[l.layout.tangent + 3] = ToByte(b.z);
 			}
 		}
-		l.Send();
+		sent &= l.Send();
 	}
 	RE::NiBound b;
 	b.center = home * P((lo + hi) * 0.5f), b.radius = Len(hi - lo) * 0.5f * home.scale + 12;
 	node->worldBound = b;
 	for (auto& part : parts) part.geometry->worldBound = b;
+	lies = sent;
 }
 
 Drape::~Drape()
